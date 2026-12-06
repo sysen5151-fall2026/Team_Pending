@@ -1,5 +1,7 @@
 # Route table (Lab Manual Ch 6): product entry point → use case → IDEF0 function
 
+Model 795 migration: F.4.6 `#/maintain/check` sits between calculate and publish. F.5 uses published lookup, not on-demand scoring; older descriptions below refer to the original bio2 baseline.
+
 The web app (`dist/`) is organised exactly like the IDEF0 decomposition in Innoslate (bio2).
 Each function is a button. Pressing it opens that function's page, and a function that has children lists them as buttons.
 The UI shows function names only; the IDs below are for traceability.

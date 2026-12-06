@@ -1,0 +1,13 @@
+{
+ "status": "PASS",
+ "checks": {
+  "G1": true,
+  "G2": true,
+  "G3": true,
+  "G4": true,
+  "G5": true
+ },
+ "drift_fraction": 0.0,
+ "drift_acknowledged": false,
+ "run_id": "RUN-0dbc506b"
+}

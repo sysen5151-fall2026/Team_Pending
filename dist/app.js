@@ -4,7 +4,7 @@
  *   #/assess             = F.2 -> F.2.1 ... F.2.7;  #/assess/habitat = F.2.3 -> F.2.3.1 ... F.2.3.6
  *   #/conservation       = F.1 -> F.1.1 ... F.1.4
  *   #/review             = F.3 -> F.3.1 ... F.3.4
- *   #/maintain           = F.4 -> F.4.1 ... F.4.5
+ *   #/maintain           = F.4 -> F.4.1, F.4.2, F.4.3, F.4.6, F.4.4, F.4.5
  *   #/screen             = F.5 -> F.5.1 ... F.5.4
  * All calculations come from brm-engine.js (same code as the Python package brm/).
  */
@@ -48,6 +48,7 @@
     'F.4.1': ['maintain/acquire', 'Refresh the source datasets from their providers.'],
     'F.4.2': ['maintain/grid', 'Build the 1 km study grid that every dataset is lined up on.'],
     'F.4.3': ['maintain/calculate', 'Set the model settings and calculate risk scores for every cell.'],
+    'F.4.6': ['maintain/check', 'Check all five release criteria before publication.'],
     'F.4.4': ['maintain/publish', 'Publish the new scores so planners and conservation groups use them.'],
     'F.4.5': ['maintain/package', 'Package the scored grid as files for download.'],
     'F.5.1': ['screen/locate', 'Name the project and mark the plots it covers on the map.'],
@@ -61,7 +62,7 @@
     const f = [].concat(S.model.level1.functions, S.model.level2.functions, S.model.level3.functions).find(x => x.id === id);
     if (f) return f;
     const parent = id.split('.').slice(0, 2).join('.'), k = (KIDS()[parent] || []).find(x => x.id === id);
-    return k ? { id, name: k.name, mechanism: fn(parent).mechanism, inputs: [], controls: [], outputs: [] } : null;
+    return k ? { id, name: k.name, mechanism: k.mechanism || fn(parent).mechanism, inputs: k.inputs || [], controls: k.controls || [], outputs: k.outputs || [] } : null;
   };
   const who = id => fn(id).mechanism.replace(/^[FC](\.\d+)+\s+/, '');
   const cellName = id => { const m = /^R(\d+)-C(\d+)$/.exec(id); return m ? `row ${+m[1]} from the south, column ${+m[2]} from the west` : id; };
@@ -98,40 +99,12 @@
     let n = 0; while (S.o.rerun && n++ < 2) { run.execute(); run.verify(); }
     run.register(); if (S.o.verified) run.classify();
   }
-  /* Screen a project: run the habitat model ONLY on the plots the planner selected.
-     The county run is reused when it already exists (nothing is recalculated). */
-  function scoreSite() {
-    if (!has('prep')) { if (!has('acq')) run.acquire(); run.prepare(); }
-    const ids = [...S.site].sort(), key = ids.join(',');
-    if (has('results') && has('record')) return;                 /* county already scored: just look the plots up */
-    if (S.sr && S.sr.key === key) return;                        /* same plots already scored */
-    const sub = Object.assign({}, S.o.prep, { cells: S.o.prep.cells.filter(c => S.site.has(c.cell_id)) });
-    const [bundle, inv] = BRM.assembleModelInputs(sub);
-    /* parameters are frozen for every land-cover class in the county, so the parameter set ID is the same as a county run */
-    const countyInv = Object.assign({}, inv, { land_cover_classes: [...new Set(S.o.prep.cells.map(c => c.land_cover))].sort() });
-    const ps = BRM.configureThreatAndSensitivityParameters(countyInv, { habitatModelParameters: S.ctl.habitat_model_parameters });
-    const logs = [], qas = []; let rr = null, verified = null;
-    for (let n = 0; n < 3; n++) {
-      const [raw, log] = BRM.executeHabitatQualityModel(bundle, rr, { approvedParameterSet: ps, faultInjection: S.fault ? { attempts: 1 } : null });
-      logs.push(log);
-      const [v, qa, again] = BRM.verifyModelOutputs(raw, { expectedCells: inv.cell_count }); qas.push(qa);
-      if (!again) { verified = v; break; } rr = again;
-    }
-    const record = BRM.registerModelRun(logs, qas);
-    if (!verified) { toast('The habitat model failed its quality check'); return; }
-    const results = BRM.classifyHabitatRisk(verified, { riskClasses: ps.risk_classes }); results.run_id = record.run_id;
-    S.sr = { key, ids, results, record, computed: inv.cell_count, total: S.o.prep.cells.length };
-    clearFrom('summary');
-  }
-  /* where the screening pages read their scores from */
-  const scr = () => (has('results') && has('record')) ? { results: S.o.results, record: S.o.record, mode: 'county' }
-    : (S.sr && S.sr.key === [...S.site].sort().join(',')) ? { results: S.sr.results, record: S.sr.record, mode: 'site' } : null;
-  const scopeNote = () => { const x = scr(); if (!x) return '';
-    return x.mode === 'site'
-      ? `<div class="okline">✓ The habitat model ran on your ${S.sr.computed} plot${S.sr.computed > 1 ? 's' : ''} only (${S.sr.computed} of ${S.sr.total} cells), run ${x.record.run_id}. The rest of the county was not calculated.</div>`
-      : `<div class="okline">✓ Used the existing county run ${x.record.run_id}. Nothing was recalculated for this site.</div>`; };
-  const needSite = id => `<div class="note"><span>Your ${S.site.size} plot${S.site.size > 1 ? 's have' : ' has'} not been scored yet. Only these plots will be calculated, not the whole county.</span><button class="btn gold" id="${id}">Calculate my ${S.site.size} plot${S.site.size > 1 ? 's' : ''}</button></div>`;
-  const bindSite = id => { if ($(id)) $(id).onclick = () => { scoreSite(); toast(`${S.site.size} plot${S.site.size > 1 ? 's' : ''} scored`); render(); }; return !!$(id); };
+  /* DEC.1: planner reads the approved publication; never calculates habitat quality. */
+  function scoreSite() { if (!S.publicState || !S.publicState.results) toast('No approved publication available'); }
+  const scr = () => S.publicState && S.publicState.results ? { results: S.publicState.results, record: S.publicState.record, mode: 'county' } : null;
+  const scopeNote = () => scr() ? `<div class="okline">Published run ${esc(scr().record.run_id)}. No habitat model ran for this request.</div>` : '';
+  const needSite = id => '<div class="note">No approved publication available. Ask the IT team to publish a passing run.</div>';
+  const bindSite = id => false;
   function screenReport() {
     const x = scr();
     clearFrom('summary');
@@ -168,7 +141,7 @@
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { opacity: .6, attribution: '&copy; OpenStreetMap' }).addTo(m);
     const style = f => { const id = f.properties.id, r = R[id], on = (pick && S.site.has(id)) || (mark && mark.has(id));
       return { fillColor: r ? (layer === 'hq' ? hq(r.habitat_quality) : S.ctl.map_display_rules.colors[r.risk_class]) : '#c9d3ce', fillOpacity: mark && !on ? .3 : .85, color: on ? '#E3A72F' : '#fff', weight: on ? 3.5 : .7 }; };
-    const g = L.geoJSON({ type: 'FeatureCollection', features: S.raw['TIGER-BOUNDARY'].records.map(r => ({ type: 'Feature', properties: { id: r.cell_id }, geometry: { type: 'Polygon', coordinates: r.geometry } })) },
+    const g = L.geoJSON({ type: 'FeatureCollection', features: (S.o.prep ? S.o.prep.cells : S.raw['TIGER-BOUNDARY'].records).map(r => ({ type: 'Feature', properties: { id: r.cell_id }, geometry: { type: 'Polygon', coordinates: r.geometry } })) },
       { style, onEachFeature: (f, l) => { const id = f.properties.id;
         l.bindTooltip(() => { const r = R[id]; return `<b>${id}</b> · ${cellName(id)}${r ? `<br>${r.land_cover}, risk ${f2(r.risk_score)} (${r.risk_class})` : ''}`; }, { sticky: true });
         l.on('click', () => { if (pick) { S.site.has(id) ? S.site.delete(id) : S.site.add(id); g.setStyle(style); if (onPick) onPick(); } if (onCell) onCell(id); }); } }).addTo(m);
@@ -202,7 +175,7 @@
     $('app').innerHTML = `<section class="hero"><div><span class="kicker">Tompkins County, NY · prototype</span><h1>Check a site for biodiversity risk before you build.</h1>
         <p class="lead">Every button on this page is one function from our IDEF0 model. Open the map system to run it step by step, or screen a project directly.</p>
         <div class="row"><a class="btn" href="#/assess">Open the map system</a><a class="btn light" href="#/screen">Screen a project</a></div></div>
-        <div><div class="mapbox"><div class="map" id="hm"></div>${has('results') ? legend() : ''}</div><p class="small muted">${has('results') ? 'Risk for each 1 km grid cell, from the latest run.' : '168 grid cells of 1 km × 1 km. They get coloured once the habitat model has run.'}</p></div></section>
+        <div><div class="mapbox"><div class="map" id="hm"></div>${has('results') ? legend() : ''}</div><p class="small muted">${has('results') ? 'Risk for each prototype grid cell, from the approved publication.' : '168 grid cells of approximately 2.7 km × 3.3 km. They get coloured once the habitat model has run.'}</p></div></section>
       <div class="sectiontitle"><h2>What you can do</h2><span class="small muted">Level 1 of the IDEF0 model</span></div>
       <div class="cards">
         <a class="fcard core" href="#/assess">${icon('F.2')}<div><h3>${esc(fn('F.2').name)}</h3><p>${INFO['F.2'][1]}</p><span class="by">${esc(who('F.2'))}</span>
@@ -221,7 +194,7 @@
         <span class="st">${done[k.id] ? 'Done' : 'Not run yet'}</span></a>`).join('')}</div>`, null,
       `<button class="btn" id="all">Run all 7 steps</button><button class="btn light" id="reset">Start over</button>`);
     $('all').onclick = () => { if (!S.site.size) S.demo.cell_ids.forEach(c => S.site.add(c)); ensure('report'); toast('All 7 steps done'); render(); };
-    $('reset').onclick = () => { S.o = { logs: [], qas: [] }; toast('Cleared'); render(); };
+    $('reset').onclick = () => { S.draftState = S.o = { logs: [], qas: [] }; toast('Cleared candidate; published run unchanged'); render(); };
   };
 
   P['assess/acquire'] = () => {
@@ -235,7 +208,7 @@
   P['assess/prepare'] = () => {
     const ok = has('prep');
     frame('F.2.2', !has('acq') ? need('Load the data first.', 'pre') : ok ? `<div class="stats">
-        <div class="stat"><small>Grid cells ready</small><b>${S.o.cov.prepared_cells} / ${S.o.cov.grid_cells}</b><span>each cell is 1 km × 1 km</span></div>
+        <div class="stat"><small>Grid cells ready</small><b>${S.o.cov.prepared_cells} / ${S.o.cov.grid_cells}</b><span>each cell is approximately 2.7 km × 3.3 km</span></div>
         <div class="stat"><small>Coverage</small><b style="color:var(--moss)">${S.o.cov.status === 'COMPLETE' ? 'Complete' : 'Incomplete'}</b><span>no cell is missing core data</span></div>
         <div class="stat"><small>Cells without species records</small><b style="color:var(--bad)">${S.o.dq.data_gap_cells.length}</b><span>${S.o.dq.data_gap_cells.join(', ')}</span></div></div>
         <div class="okline">✓ Data checked. Next: <a href="#/assess/habitat">Calculate Habitat Quality</a></div>`
@@ -367,7 +340,7 @@
       <label>Plots (grid cells)<span class="hint">Click cells on the map, or type cell names like R05-C08 separated by commas.</span><input type="text" id="cells" value="${[...S.site].sort().join(', ')}"></label>
       <div class="row"><button class="btn" id="save">Save site</button><button class="btn light" id="demo">Use example site</button><button class="btn light" id="clr">Clear</button></div>
       ${S.located ? `<div class="okline">✓ Site saved with ${S.site.size} plot${S.site.size > 1 ? 's' : ''}.</div>` : ''}</div>
-      <div><div class="map" id="m"></div><p class="hint">Cell R05-C08 = row 5 from the south edge, column 8 from the west edge. Each cell is 1 km × 1 km.</p></div></div>${subNav('F.5.1')}`, 'F.5');
+      <div><div class="map" id="m"></div><p class="hint">Cell R05-C08 = row 5 from the south edge, column 8 from the west edge. Each cell is approximately 2.7 km × 3.3 km.</p></div></div>${subNav('F.5.1')}`, 'F.5');
     map($('m'), { pick: true, onPick: () => { $('cells').value = [...S.site].sort().join(', '); S.located = false; } });
     $('demo').onclick = () => { S.site = new Set(S.demo.cell_ids); S.located = false; render(); };
     $('clr').onclick = () => { S.site.clear(); S.located = false; render(); };
@@ -487,7 +460,7 @@
     document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { S.f3.coverage = b.dataset.v === 'ok'; render(); });
   };
   P['review/approve'] = () => {
-    const ok = new Set(S.ctl.approved_source_list.approved_sources);
+    const ok = new Set(S.draftControls.approved_source_list.approved_sources);
     frame('F.3.2', `<div class="two" style="grid-template-columns:1fr 1fr"><div class="panel"><h2>Approved data sources</h2><p class="hint">Only ticked sources can be loaded by the map.</p>
         ${Object.values(S.raw).map(d => `<label class="chk"><input type="checkbox" class="src" value="${d.source_id}" ${ok.has(d.source_id) ? 'checked' : ''}> ${esc(d.title)}</label>`).join('')}</div>
       <div class="panel"><h2>Limitations every result must show</h2><ul class="nice" style="--c:var(--gold)">${S.ctl.interpretation_rules.limitations.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
@@ -495,15 +468,15 @@
       <div class="row"><button class="btn" id="go">Approve</button></div>${S.f3.approved ? '<div class="okline">✓ Data sources and limitations approved.</div>' : ''}${subNav('F.3.2')}`, 'F.3');
     $('go').onclick = () => {
       const list = [...document.querySelectorAll('.src:checked')].map(i => i.value), changed = list.sort().join() !== [...ok].sort().join();
-      S.ctl.approved_source_list = Object.assign({}, S.ctl.approved_source_list, { approved_sources: list }); S.f3.approved = true;
-      if (changed) { clearFrom('acq'); delete S.o.dsid; toast('Approved list changed: data must be loaded again'); } else toast('Approved'); render();
+      S.draftControls.approved_source_list = Object.assign({}, S.draftControls.approved_source_list, { approved_sources: list }); S.f3.approved = true;
+      if (changed) { S.draftState = { logs: [], qas: [] }; toast('Candidate source list changed; published dataset unchanged'); } else toast('Approved'); render();
     };
   };
   P['review/method'] = () => {
     const p = S.ctl.habitat_model_parameters, tot = p.threats.road.weight + p.threats.urban.weight + p.threats.agriculture.weight, x = S.o.explain;
     S.f3.presented = true;
     frame('F.3.3', `<div class="two" style="grid-template-columns:1fr 1fr"><div class="panel"><h2>Method</h2>
-        <ol class="steps-list"><li>Each 1 km cell gets its land cover and its distance to roads, towns and farms.</li><li>Each threat fades with distance and is weighted: roads ${Math.round(p.threats.road.weight / tot * 100)}%, towns ${Math.round(p.threats.urban.weight / tot * 100)}%, farms ${Math.round(p.threats.agriculture.weight / tot * 100)}%.</li>
+        <ol class="steps-list"><li>Each prototype cell gets its land cover and its distance to roads, towns and farms.</li><li>Each threat fades with distance and is weighted: roads ${Math.round(p.threats.road.weight / tot * 100)}%, towns ${Math.round(p.threats.urban.weight / tot * 100)}%, farms ${Math.round(p.threats.agriculture.weight / tot * 100)}%.</li>
           <li>Protected land feels threats at 30% strength.</li><li>Habitat quality = suitability × (1 − D<sup>z</sup> ÷ (D<sup>z</sup> + k<sup>z</sup>)), with k = ${p.k} and z = ${p.z} (InVEST Habitat Quality).</li><li>Risk = 1 − habitat quality, grouped into five levels.</li></ol></div>
       <div class="panel"><h2>Evidence for the current site</h2>${x ? `<p><b>${esc(S.o.summary.site_name)}</b> ${badge(S.o.summary.risk_class)}</p><ul class="nice">${x.factors.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p class="muted">No site has been screened yet. <a href="#/screen">Screen a site</a>.</p>'}</div></div>${subNav('F.3.3')}`, 'F.3');
   };
@@ -519,7 +492,7 @@
   };
 
   /* ================= F.4 Maintain Biodiversity Risk Map ================= */
-  P.maintain = () => hub('F.4', { 'F.4.1': has('acq'), 'F.4.2': has('prep'), 'F.4.3': has('results') && has('record'), 'F.4.4': has('published'), 'F.4.5': S.packaged },
+  P.maintain = () => hub('F.4', { 'F.4.1': has('acq'), 'F.4.2': has('prep'), 'F.4.3': has('results') && has('record'), 'F.4.6': has('results') && releaseVerdict(false).status === 'PASS', 'F.4.4': !!S.publicState, 'F.4.5': S.packaged },
     '<p>The IT team keeps the map running: refresh data, build the grid, calculate scores, publish them and deliver files.</p>');
   P['maintain/acquire'] = () => {
     const a = S.o.acq;
@@ -531,7 +504,7 @@
   };
   P['maintain/grid'] = () => {
     frame('F.4.2', !has('acq') ? `<div class="note"><span>Acquire the source data first.</span><a class="btn gold" href="#/maintain/acquire">Acquire Source Data</a></div>`
-      : `<div class="two"><div class="panel"><h2>Study grid</h2><ul class="nice"><li>12 rows × 14 columns = 168 cells</li><li>Each cell is 1 km × 1 km</li><li>Cell names: R(row from south)-C(column from west)</li><li>Every dataset is lined up on this grid</li></ul>
+      : `<div class="two"><div class="panel"><h2>Study grid</h2><ul class="nice"><li>12 rows × 14 columns = 168 cells</li><li>Each cell is approximately 2.7 km × 3.3 km</li><li>Cell names: R(row from south)-C(column from west)</li><li>Every dataset is lined up on this grid</li></ul>
         <div class="row"><button class="btn" id="go">${has('prep') ? 'Rebuild grid' : 'Build study grid'}</button></div>${has('prep') ? `<div class="okline">✓ ${S.o.cov.prepared_cells} cells built.</div>` : ''}</div>
         <div><div class="map" id="m"></div></div></div>${subNav('F.4.2')}`, 'F.4');
     if (!$('go')) return;
@@ -546,27 +519,49 @@
         <h2 style="margin-top:16px">Threat reach (km)</h2><p class="hint">Beyond this distance a threat has no effect.</p>
         ${sl('Roads', q => q.threats.road.max_distance_km, 'threats.road.max_distance_km', .5, 6, .5)}${sl('Towns', q => q.threats.urban.max_distance_km, 'threats.urban.max_distance_km', 1, 12, .5)}${sl('Farms', q => q.threats.agriculture.max_distance_km, 'threats.agriculture.max_distance_km', .5, 6, .5)}</div>
       <div class="panel"><h2>Model shape</h2><p class="hint"><b>k</b>: how much damage cuts habitat quality in half. <b>z</b>: how fast quality drops after that (InVEST uses 2.5).</p>
-        ${sl('k', q => q.k, 'k', .05, 1, .05)}${sl('z', q => q.z, 'z', 1, 4, .5)}
+        ${sl('k', q => q.k, 'k', .05, 1, .05)}${sl('z', q => q.z, 'z', 1, 5, .5)}
         <h2 style="margin-top:16px">Habitat suitability</h2><p class="hint">How good each land cover is as habitat (0–1).</p>
         ${Object.keys(p.habitat_suitability).map(h => sl(h, q => q.habitat_suitability[h], `habitat_suitability.${h}`, 0, 1, .05)).join('')}</div></div>
       <div class="row"><button class="btn" id="go" ${has('prep') ? '' : 'disabled'}>Calculate risk scores</button><button class="btn light" id="def">Back to default</button><a class="btn light" href="#/assess/habitat">See the 6 model steps</a></div>
       ${!has('prep') ? '<div class="note" style="margin-top:12px"><span>Build the study grid first.</span><a class="btn gold" href="#/maintain/grid">Build Study Grid</a></div>' : ''}
       ${has('results') && has('record') ? `<div class="okline">✓ All 168 cells scored: ${Object.entries(S.o.results.class_counts).map(([k, v]) => `${k} ${v}`).join(' · ')}. Next: publish them.</div>` : ''}${subNav('F.4.3')}`, 'F.4');
-    document.querySelectorAll('[data-set]').forEach(i => i.oninput = () => { const ks = i.dataset.set.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], p)[last] = +i.value; i.nextElementSibling.textContent = i.value; });
+    document.querySelectorAll('[data-set]').forEach(i => i.oninput = () => { const ks = i.dataset.set.split('.'), last = ks.pop(); ks.reduce((o, k) => o[k], p)[last] = +i.value; clearFrom('ps'); i.nextElementSibling.textContent = i.value; });
     $('go').onclick = () => { habitatAll(); toast('Risk scores calculated'); render(); };
     $('def').onclick = () => { S.ctl.habitat_model_parameters = JSON.parse(JSON.stringify(S.defaults)); clearFrom('ps'); render(); };
   };
-  P['maintain/publish'] = () => {
-    const pub = S.o.published;
-    frame('F.4.4', !(has('results') && has('record')) ? `<div class="note"><span>Calculate the risk scores first.</span><a class="btn gold" href="#/maintain/calculate">Calculate Risk Scores</a></div>`
-      : `<div class="two"><div class="panel"><h2>Ready to publish</h2><div class="distbar">${Object.entries(S.o.results.class_counts).reverse().map(([k, v]) => `<span style="flex:${v};background:${S.ctl.map_display_rules.colors[k]}" title="${k} ${v}"></span>`).join('')}</div>
-        <ul class="nice">${Object.entries(S.o.results.class_counts).map(([k, v]) => `<li>${badge(k)} ${v} cells</li>`).join('')}</ul>
-        <div class="row"><button class="btn" id="go">${pub ? 'Publish again' : 'Publish risk dataset'}</button></div>${pub ? `<div class="okline">✓ Published on ${pub.date}. Planners and conservation groups now see these scores.</div>` : ''}</div>
-        <div><div class="map" id="m"></div>${legend()}</div></div>${subNav('F.4.4')}`, 'F.4');
-    if (!$('go')) return;
-    map($('m'), {});
-    $('go').onclick = () => { S.o.published = { date: new Date().toLocaleString() }; toast('Risk dataset published'); render(); };
-  };
+  const copy = x => JSON.parse(JSON.stringify(x));
+  const gateNames = {G1:'Parameter bounds',G2:'Internal consistency',G3:'k calibration',G4:'Class distribution',G5:'Class drift'};
+  function releaseVerdict(acknowledged) {
+    if (!S.o.results || !S.o.record || !S.o.prep || !S.o.ps || S.o.record.final_qa !== 'PASS' ||
+        S.o.record.run_id !== S.o.results.run_id || S.o.record.parameter_set_id !== S.o.results.parameter_set_id ||
+        S.o.record.dataset_id !== S.o.prep.dataset_id || S.o.results.cells.length !== S.o.prep.cells.length ||
+        S.o.results.cells.length !== S.o.record.cells || S.o.ps.parameter_set_id !== S.o.record.parameter_set_id ||
+        !S.o.results.cells.every(c=>S.o.prep.cells.some(p=>p.cell_id===c.cell_id)))
+      return {status:'BLOCK',checks:{},drift_fraction:null,reason:'No complete, quality-checked candidate with matching provenance'};
+    return BRM.checkRelease(S.o.ps,S.o.results,S.publicState ? S.publicState.results : null,{acknowledged});
+  }
+  function showRelease(id) {
+    const ready=has('results') && has('record'), verdict=releaseVerdict(S.ackDrift===true), passing=verdict.status==='PASS';
+    const checks=Object.entries(verdict.checks).map(([g,ok])=>`<li>${esc(g)} ${esc(gateNames[g])}: <b>${ok?'PASS':'BLOCK'}</b></li>`).join('');
+    const old=S.publicState ? S.publicState.record.run_id : 'none';
+    frame(id, `<div class="panel"><h2>${passing?'Ready to publish':'Blocked by the release check'}</h2><p>Current published run: ${esc(old)}</p>
+      <p>Candidate: ${ready?esc(S.o.record.run_id):'not calculated'}</p><ul>${checks}</ul>${verdict.reason?`<p>${esc(verdict.reason)}</p>`:''}
+      ${verdict.drift_fraction!==null?`<p>Class drift: ${(100*verdict.drift_fraction).toFixed(1)}%</p>`:''}
+      <label class="chk"><input type="checkbox" id="ack" ${S.ackDrift?'checked':''}> Acknowledge intended class drift (G5 only)</label>
+      <p class="hint">A blocked candidate never replaces the last publication. Browser publication is a session-local prototype; shared deployment requires a checked batch output and repository commit.</p>
+      ${id==='F.4.4'?`<button class="btn" id="go" ${passing?'':'disabled'}>Publish risk dataset</button>`:''}</div>${subNav(id)}`, 'F.4');
+    $('ack').onchange=()=>{S.ackDrift=$('ack').checked;render();};
+    if ($('go')) $('go').onclick=()=>{
+      const confirmed=releaseVerdict(S.ackDrift===true);
+      if (confirmed.status!=='PASS') return toast('Blocked by the release check');
+      S.publicState=copy({prep:S.o.prep,dq:S.o.dq,cov:S.o.cov,acq:S.o.acq,record:S.o.record,results:S.o.results,published:{date:new Date().toISOString(),release:confirmed},logs:[],qas:[]});
+      S.publishedControls=copy(S.ctl); S.ackDrift=false; S.packaged=false; S.downloaded=false;
+      S.f1.matches=null; S.f1.inspected=null; S.f1.evidence=null; S.f1.exported=false;
+      toast('Published approved run for this session'); render();
+    };
+  }
+  P['maintain/check']=()=>showRelease('F.4.6');
+  P['maintain/publish']=()=>showRelease('F.4.4');
   P['maintain/package'] = () => {
     frame('F.4.5', !has('published') ? `<div class="note"><span>Publish the risk dataset first.</span><a class="btn gold" href="#/maintain/publish">Publish Risk Dataset</a></div>`
       : `<div class="stats"><div class="stat"><small>All 168 cells</small><b>.csv</b><span>table for Excel</span><div class="row"><button class="btn" id="csv">Download table</button></div></div>
@@ -583,6 +578,9 @@
   function render() {
     S.maps.forEach(m => m.remove()); S.maps = [];
     const h = (location.hash || '#/').replace(/^#\/?/, '');
+    const candidate=h==='assess'||h.startsWith('assess/')||((h==='maintain'||h.startsWith('maintain/'))&&h!=='maintain/package');
+    S.o=candidate?S.draftState:S.publicState; S.ctl=candidate?S.draftControls:S.publishedControls;
+    if (!candidate && S.o.summary && (S.o.summary.cell_ids.slice().sort().join(',')!==[...S.site].sort().join(',') || S.o.summary.site_name!==S.siteName)) clearFrom('summary');
     (P[h] || P[''])(); pills();
   }
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
@@ -596,7 +594,15 @@
     Object.assign(S, { model, ctl, defaults: JSON.parse(JSON.stringify(ctl.habitat_model_parameters)), raw: Object.fromEntries(raws.map(d => [d.source_id, d])),
       demo: site.site_selection, siteName: site.site_selection.name, project: 'Route 13 commercial plaza', applicant: 'Example Developments LLC',
       f1: { org: '', hab: 'Any', classes: new Set(['Very low', 'Low']), minq: 0.7, unprot: true, n: 10 }, f3: { coverage: null, approved: false, presented: false, decisions: [] } });
-    S.o.logs = []; S.o.qas = [];
+    const [grid,prep,quality,record]=await Promise.all([J('data/risk_grid.geojson'),J('data/prepared_datasets.json'),J('data/data_quality_report.json'),J('data/model_run_record.json')]);
+    const cells=grid.features.map(f=>{const p=f.properties;return {cell_id:p.cell_id,land_cover:p.habitat,habitat_suitability:p.habitat_suitability,accessibility:p.accessibility,degradation:p.degradation,habitat_quality:p.habitat_quality,risk_score:p.risk_score,risk_class:p.risk_class,threat_impact:{road:p.road_effect,urban:p.urban_effect,agriculture:p.agriculture_effect}};});
+    const class_counts={}; cells.forEach(c=>class_counts[c.risk_class]=(class_counts[c.risk_class]||0)+1);
+    const results={run_id:record.run_id,parameter_set_id:record.parameter_set_id,bundle_id:record.bundle_id,cells,class_counts};
+    if (record.final_qa!=='PASS'||grid.metadata.run_id!==record.run_id||grid.metadata.parameter_set_id!==record.parameter_set_id||grid.metadata.dataset_id!==record.dataset_id||prep.dataset_id!==record.dataset_id||cells.length!==prep.cells.length||cells.length!==record.cells||!cells.every(c=>prep.cells.some(p=>p.cell_id===c.cell_id))) throw new Error('Published snapshot has inconsistent provenance');
+    const initialGate=BRM.checkRelease(ctl.habitat_model_parameters,results);
+    if(initialGate.status!=='PASS') throw new Error('Bundled publication fails release check: '+JSON.stringify(initialGate.checks));
+    S.publicState={prep,dq:quality.data_quality_report,cov:quality.coverage_validation_result,acq:quality.acquired_metadata,record,results,published:{release:initialGate},logs:[],qas:[]};
+    S.publishedControls=copy(ctl); S.draftControls=copy(ctl); S.draftState={logs:[],qas:[]};
     site.site_selection.cell_ids.forEach(c => S.site.add(c)); S.located = true;
     render();
   }
