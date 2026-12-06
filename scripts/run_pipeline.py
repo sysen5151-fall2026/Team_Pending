@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from brm.common import load_controls  # noqa: E402
+from brm.guardrails import check_release  # noqa: E402
 from brm.idef0 import REGISTRY, get_trace, load_model, reset_trace  # noqa: E402
 from brm.service import assess_spatial_biodiversity_conditions  # noqa: E402
 
@@ -47,14 +48,25 @@ def run(fault_injection=None) -> dict:
         controls=load_controls(), site_selection=DEMO_SITE, fault_injection=fault_injection)
 
 
-def main() -> None:
+def main(*, acknowledge_drift=False) -> None:
     out = run()
     trace = get_trace()
     i = out["_internal"]
     dist = ROOT / "dist" / "data"
+    previous_path = dist / "risk_grid.geojson"
+    previous = None
+    if previous_path.exists():
+        grid = json.loads(previous_path.read_text())
+        previous = {"cells": [f["properties"] for f in grid["features"]]}
+    release = check_release(load_controls()["habitat_model_parameters"],
+                            i["habitat_quality_and_degradation_results"], previous,
+                            acknowledged=acknowledge_drift)
+    if i["model_run_record"]["final_qa"] != "PASS" or release["status"] != "PASS":
+        raise RuntimeError(f"F.4.6 BLOCK: {release}; previous publication preserved")
     (dist / "config").mkdir(parents=True, exist_ok=True)
     w = lambda name, obj: (dist / name).write_text(json.dumps(obj, indent=1))
     w("risk_grid.geojson", out["displayed_risk_map_and_legend"])
+    w("release_check.json", {**release, "run_id": i["model_run_record"]["run_id"]})
     w("habitat_quality_map.geojson", out["habitat_quality_map"])
     w("prepared_datasets.json", i["prepared_datasets"])
     w("model_run_record.json", i["model_run_record"])
@@ -88,4 +100,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--acknowledge-drift", action="store_true", help="Explicitly acknowledge G5 class drift only; G1-G4 still required")
+    main(acknowledge_drift=parser.parse_args().acknowledge_drift)

@@ -329,6 +329,7 @@
       "F.4.1",
       "F.4.2",
       "F.4.3",
+      "F.4.6",
       "F.4.4",
       "F.4.5"
     ],
@@ -516,6 +517,12 @@
       "parent": "SYS-2.4.5",
       "method": "Synthesis",
       "text": "Every model run shall produce a Model run record (run id, dataset id, parameter-set id, model version, QA result)."
+    },
+    "HMS-2.1.7": {
+      "doc": "Habitat Modeling Subsystem Requirements",
+      "type": "Release gate",
+      "text": "The Habitat Modeling Subsystem shall not release a model run for publication unless it passes the release checks for parameter bounds, internal consistency, k calibration, class distribution and drift against the published dataset.",
+      "source_global_id": "I_8XXG18X1W8K0Q_B2F2YQC306CSN"
     }
   },
   "level2_actors": {
@@ -569,6 +576,18 @@
         "name": "Calculate Risk Scores"
       },
       {
+        "id": "F.4.6",
+        "name": "Check Release Before Publishing",
+        "mechanism": "C.4 IT Development Team",
+        "inputs": [
+          "Habitat-model parameters"
+        ],
+        "controls": [],
+        "outputs": [
+          "Release check result (PASS or BLOCK)"
+        ]
+      },
+      {
         "id": "F.4.4",
         "name": "Publish Risk Dataset"
       },
@@ -595,5 +614,13 @@
         "name": "Request Planning Data Download"
       }
     ]
+  },
+  "model_795_sync": {
+    "target_project": 795,
+    "source_export": "copy.xml (2026-12-06 00:58:06)",
+    "legacy_export_retained": 913,
+    "scope": "F.4.6, HMS-2.1.7, DEC.1; other entities still require reconciliation",
+    "release_action_global_id": "I_39RKAJ3YJ8GEB_B1WKVY8QF49T7",
+    "diagram_layout": "F.4 diagram remains to be redrawn in Innoslate (DEC.6)"
   }
 }
